@@ -1,0 +1,5 @@
+#!/bin/sh
+chmod 0755 /etc/init.d/usbtether /etc/hotplug.d/net/90-usbtether \
+	/usr/libexec/usbtether.sh /usr/libexec/rpcd/luci.usbtether 2>/dev/null
+/etc/init.d/usbtether enable 2>/dev/null
+exit 0

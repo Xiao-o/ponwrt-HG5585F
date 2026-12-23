@@ -1,0 +1,14 @@
+{
+	"admin/network/usbtether": {
+		"title": "USB 网络共享",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "network/usbtether"
+		},
+		"depends": {
+			"acl": [ "luci-app-usbtether" ],
+			"uci": { "usbtether": true }
+		}
+	}
+}

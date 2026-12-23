@@ -1,0 +1,124 @@
+#!/bin/sh
+. /usr/share/libubox/jshn.sh
+
+USB_NET_DRIVERS="rndis_host cdc_ether cdc_ncm huawei_cdc_ncm cdc_eem cdc_subset ipheth hso qmi_wwan cdc_mbim rtl8152 r8152 ax88179_178a aqc111 asix usbnet"
+
+list() {
+	cat <<'EOF'
+{
+	"status": {},
+	"apply": {
+		"enabled": "str",
+		"device": "str",
+		"mode": "str",
+		"proto": "str",
+		"ipaddr": "str",
+		"netmask": "str",
+		"gateway": "str",
+		"dns": "str",
+		"metric": "str"
+	}
+}
+EOF
+}
+
+emit_status() {
+	local up=0 addr="" stjson=""
+	stjson=$(ubus -S call network.interface.usbwan status 2>/dev/null)
+	if [ -n "$stjson" ]; then
+		json_load "$stjson"
+		json_get_var up up 2>/dev/null
+		if json_select "ipv4-address" >/dev/null 2>&1; then
+			json_select 1 >/dev/null 2>&1 && json_get_var addr address 2>/dev/null
+		fi
+		up="${up:-0}"
+	fi
+
+	json_init
+	json_add_object "config"
+	json_add_string "enabled" "$(uci -q get usbtether.settings.enabled)"
+	json_add_string "device" "$(uci -q get usbtether.settings.device)"
+	json_add_string "mode" "$(uci -q get usbtether.settings.mode)"
+	json_add_string "proto" "$(uci -q get usbtether.settings.proto)"
+	json_add_string "ipaddr" "$(uci -q get usbtether.settings.ipaddr)"
+	json_add_string "netmask" "$(uci -q get usbtether.settings.netmask)"
+	json_add_string "gateway" "$(uci -q get usbtether.settings.gateway)"
+	json_add_string "dns" "$(uci -q get usbtether.settings.dns)"
+	json_add_string "metric" "$(uci -q get usbtether.settings.metric)"
+	json_close_object
+
+	json_add_array "devices"
+	for p in /sys/class/net/*; do
+		local n="${p##*/}" drv st
+		[ -L "$p/device/driver" ] || continue
+		drv=$(basename "$(readlink -f "$p/device/driver")")
+		case " $USB_NET_DRIVERS " in
+			*" $drv "*) ;;
+			*) continue ;;
+		esac
+		st=$(cat "$p/operstate" 2>/dev/null)
+		json_add_string "" "$n|$drv|$st"
+	done
+	json_close_array
+
+	json_add_object "iface"
+	json_add_string "present" "$([ -n "$(uci -q get network.usbwan)" ] && echo 1 || echo 0)"
+	json_add_string "device" "$(uci -q get network.usbwan.device)"
+	json_add_string "proto" "$(uci -q get network.usbwan.proto)"
+	json_add_string "up" "${up:-0}"
+	json_add_string "addr" "$addr"
+	json_close_object
+	json_dump
+	echo
+}
+
+do_apply() {
+	local enabled device mode proto ipaddr netmask gateway dns metric
+	json_load "$(cat)"
+	json_get_var enabled enabled
+	json_get_var device device
+	json_get_var mode mode
+	json_get_var proto proto
+	json_get_var ipaddr ipaddr
+	json_get_var netmask netmask
+	json_get_var gateway gateway
+	json_get_var dns dns
+	json_get_var metric metric
+
+	[ -n "$enabled" ] || enabled=0
+	[ -n "$device" ] || device=auto
+	[ -n "$mode" ] || mode=wan
+	[ -n "$proto" ] || proto=dhcp
+	[ -n "$netmask" ] || netmask=255.255.255.0
+	[ -n "$metric" ] || metric=5
+
+	uci -q set usbtether.settings.enabled="$enabled"
+	uci -q set usbtether.settings.device="$device"
+	uci -q set usbtether.settings.mode="$mode"
+	uci -q set usbtether.settings.proto="$proto"
+	uci -q set usbtether.settings.ipaddr="$ipaddr"
+	uci -q set usbtether.settings.netmask="$netmask"
+	uci -q set usbtether.settings.gateway="$gateway"
+	uci -q set usbtether.settings.dns="$dns"
+	uci -q set usbtether.settings.metric="$metric"
+	uci -q commit usbtether
+
+	/usr/libexec/usbtether.sh reload >/dev/null 2>&1
+}
+
+case "$1" in
+	list)
+		list
+		;;
+	call)
+		case "$2" in
+			status)
+				emit_status
+				;;
+			apply)
+				do_apply
+				emit_status
+				;;
+		esac
+		;;
+esac

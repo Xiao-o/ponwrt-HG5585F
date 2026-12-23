@@ -47,6 +47,7 @@ jobs:
     permissions:
       contents: write
       actions: write   # 供 cache-rollover 删除旧缓存
+      issues: write    # 构建失败时创建 issue 保存错误日志
 
     outputs:
       cache_prefix: ${{ steps.cache-meta.outputs.prefix }}
@@ -149,10 +150,54 @@ jobs:
       - name: Compile firmware
         run: |
           [ -x staging_dir/host/bin/ccache ] && staging_dir/host/bin/ccache -z || true
-          make -j"$(nproc)" || make -j1 V=s
+          if ! make -j"$(nproc)" 2>&1 | tee compile-parallel.log; then
+            echo "=== parallel build failed, retrying with -j1 V=s for full error context ==="
+            make -j1 V=s 2>&1 | tee compile-serial.log || true
+            exit 1
+          fi
+
+      - name: Report build failure log
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "### Last commit"
+            git log -1 --oneline || true
+            echo
+            echo "### Error lines"
+            echo '```'
+            grep -nE "Error [0-9]+|error:|fatal error|undefined reference|No rule to make target|No space left|Killed|collect2: error|recipe for target|failed to build|cannot find|No such file" compile-parallel.log compile-serial.log 2>/dev/null | tail -n 100 || true
+            echo '```'
+            echo "### Tail of compile-serial.log (make -j1 V=s)"
+            echo '```'
+            tail -n 250 compile-serial.log 2>/dev/null || true
+            echo '```'
+            echo "### Tail of compile-parallel.log"
+            echo '```'
+            tail -n 120 compile-parallel.log 2>/dev/null || true
+            echo '```'
+          } > build-error.txt
+          python3 - <<'PY'
+          import json, os, urllib.request
+          body = open('build-error.txt', encoding='utf-8', errors='replace').read()[:62000]
+          title = 'Build failure log (run %s, %s)' % (os.environ.get('GITHUB_RUN_ID', ''), os.environ.get('GITHUB_SHA', '')[:7])
+          data = json.dumps({'title': title, 'body': body}).encode()
+          req = urllib.request.Request(
+              'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] + '/issues',
+              data=data,
+              headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                       'Accept': 'application/vnd.github+json',
+                       'User-Agent': 'ci'})
+          try:
+              r = urllib.request.urlopen(req, timeout=30)
+              print('issue created:', json.load(r).get('number'))
+          except Exception as e:
+              print('issue create failed:', e)
+          PY
 
       - name: Save Build Cache
-        if: success() && (github.event.inputs.cache_mode || '使用缓存') != '不使用缓存' && steps.cache-restore.outputs.cache-hit != 'true'
+        if: (success() || failure()) && (github.event.inputs.cache_mode || '使用缓存') != '不使用缓存' && steps.cache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |

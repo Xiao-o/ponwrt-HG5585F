@@ -1,0 +1,15 @@
+{
+	"luci-app-usbtether": {
+		"description": "USB 网络共享（手机 USB 共享 / USB 网卡 / USB 上网卡）",
+		"read": {
+			"ubus": {
+				"luci.usbtether": [ "status" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.usbtether": [ "apply" ]
+			}
+		}
+	}
+}

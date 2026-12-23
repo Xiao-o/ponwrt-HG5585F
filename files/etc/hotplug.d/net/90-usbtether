@@ -1,0 +1,9 @@
+#!/bin/sh
+# USB 网卡 / 手机 USB 共享插拔时自动重新应用 USB 网络共享配置
+case "$ACTION" in
+	add|remove) ;;
+	*) exit 0 ;;
+esac
+[ -x /usr/libexec/usbtether.sh ] || exit 0
+( /usr/libexec/usbtether.sh hotplug "$INTERFACE" "$ACTION" >/dev/null 2>&1 ) &
+exit 0
